@@ -1,0 +1,339 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// AUTH MODELS (NextAuth)
+// ============================================================
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ============================================================
+// USER MODEL
+// ============================================================
+
+enum UserRole {
+  AUTHOR
+  REVIEWER
+  SECTION_EDITOR
+  ASSOCIATE_EDITOR
+  EDITOR_IN_CHIEF
+  ADMIN
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  emailVerified DateTime?
+  name          String?
+  password      String?
+  orcid         String?   @unique
+  institution   String?
+  role          UserRole  @default(AUTHOR)
+  expertise     String[]
+  bio           String?   @db.Text
+  avatar        String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts              Account[]
+  sessions              Session[]
+  authoredManuscripts   Manuscript[]       @relation("CorrespondingAuthor")
+  editedManuscripts     Manuscript[]       @relation("AssignedEditor")
+  manuscriptAuthors     ManuscriptAuthor[]
+  reviews               Review[]
+  editorialDecisions    EditorialDecision[]
+  auditLogs             AuditLog[]
+  reviewerExpertise     ReviewerExpertise?
+  editorialBoardMember  EditorialBoardMember?
+}
+
+// ============================================================
+// MANUSCRIPT MODELS
+// ============================================================
+
+enum ManuscriptStatus {
+  DRAFT
+  SUBMITTED
+  AI_TRIAGE_COMPLETE
+  UNDER_REVIEW
+  REVISIONS_REQUESTED
+  ACCEPTED
+  IN_PRODUCTION
+  PUBLISHED
+  REJECTED
+  WITHDRAWN
+}
+
+enum ArticleType {
+  ORIGINAL_RESEARCH
+  REVIEW
+  CASE_REPORT
+  TECHNICAL_NOTE
+  EDITORIAL
+  COMMENTARY
+}
+
+model Manuscript {
+  id                    String           @id @default(cuid())
+  title                 String
+  runningTitle          String?
+  abstract              String?          @db.Text
+  keywords              String[]
+  articleType           ArticleType
+  specialty             String?
+  status                ManuscriptStatus @default(DRAFT)
+  submittedAt           DateTime?
+  currentVersion        Int              @default(1)
+  correspondingAuthorId String
+  editorId              String?
+  aiTriageScore         Float?
+  aiTriageReport        Json?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  correspondingAuthor User                @relation("CorrespondingAuthor", fields: [correspondingAuthorId], references: [id])
+  editor              User?               @relation("AssignedEditor", fields: [editorId], references: [id])
+  authors             ManuscriptAuthor[]
+  versions            ManuscriptVersion[]
+  reviews             Review[]
+  decisions           EditorialDecision[]
+  auditLogs           AuditLog[]
+  coverLetter         CoverLetter?
+  declaration         Declaration?
+  article             Article?
+}
+
+model ManuscriptVersion {
+  id                String   @id @default(cuid())
+  manuscriptId      String
+  versionNumber     Int
+  fileUrl           String
+  figureUrls        String[]
+  supplementaryUrls String[]
+  submittedAt       DateTime @default(now())
+
+  manuscript Manuscript @relation(fields: [manuscriptId], references: [id], onDelete: Cascade)
+
+  @@unique([manuscriptId, versionNumber])
+}
+
+model ManuscriptAuthor {
+  id              String   @id @default(cuid())
+  manuscriptId    String
+  userId          String
+  authorOrder     Int
+  isCorresponding Boolean  @default(false)
+  creditRoles     String[]
+  institution     String?
+
+  manuscript Manuscript @relation(fields: [manuscriptId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id])
+
+  @@unique([manuscriptId, userId])
+}
+
+// ============================================================
+// REVIEW MODELS
+// ============================================================
+
+enum ReviewStatus {
+  INVITED
+  ACCEPTED
+  DECLINED
+  IN_PROGRESS
+  COMPLETED
+  EXPIRED
+}
+
+enum ReviewRecommendation {
+  ACCEPT
+  MINOR_REVISIONS
+  MAJOR_REVISIONS
+  REJECT
+}
+
+model Review {
+  id                String                @id @default(cuid())
+  manuscriptId      String
+  reviewerId        String
+  invitedAt         DateTime              @default(now())
+  acceptedAt        DateTime?
+  completedAt       DateTime?
+  status            ReviewStatus          @default(INVITED)
+  recommendation    ReviewRecommendation?
+  confidenceScore   Int?
+  reviewContent     Json?
+  aiScaffold        Json?
+  inlineAnnotations Json?
+
+  manuscript Manuscript @relation(fields: [manuscriptId], references: [id], onDelete: Cascade)
+  reviewer   User       @relation(fields: [reviewerId], references: [id])
+}
+
+// ============================================================
+// EDITORIAL MODELS
+// ============================================================
+
+enum EditorialDecisionType {
+  SEND_TO_REVIEW
+  REQUEST_REVISIONS
+  DESK_REJECT
+  ACCEPT
+  ACCEPT_WITHOUT_REVIEW
+}
+
+model EditorialDecision {
+  id                  String                @id @default(cuid())
+  manuscriptId        String
+  editorId            String
+  decision            EditorialDecisionType
+  decisionLetterDraft String?               @db.Text
+  decisionLetterFinal String?               @db.Text
+  aiDraftUsed         Boolean               @default(false)
+  decidedAt           DateTime              @default(now())
+
+  manuscript Manuscript @relation(fields: [manuscriptId], references: [id], onDelete: Cascade)
+  editor     User       @relation(fields: [editorId], references: [id])
+}
+
+// ============================================================
+// SUPPORTING MODELS
+// ============================================================
+
+model CoverLetter {
+  id           String @id @default(cuid())
+  manuscriptId String @unique
+  content      String @db.Text
+
+  manuscript Manuscript @relation(fields: [manuscriptId], references: [id], onDelete: Cascade)
+}
+
+model Declaration {
+  id                 String  @id @default(cuid())
+  manuscriptId       String  @unique
+  conflictOfInterest String? @db.Text
+  fundingSources     String? @db.Text
+  ethicsApproval     String? @db.Text
+  dataAvailability   String? @db.Text
+  aiDisclosure       String? @db.Text
+
+  manuscript Manuscript @relation(fields: [manuscriptId], references: [id], onDelete: Cascade)
+}
+
+model ReviewerExpertise {
+  id                 String   @id @default(cuid())
+  userId             String   @unique
+  species            String[]
+  specialties        String[]
+  methods            String[]
+  availabilityStatus String   @default("AVAILABLE")
+  currentLoad        Int      @default(0)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ============================================================
+// PUBLISHED ARTICLE
+// ============================================================
+
+model Article {
+  id                   String      @id @default(cuid())
+  manuscriptId         String      @unique
+  slug                 String      @unique
+  title                String
+  authors              Json
+  abstract             String      @db.Text
+  body                 String      @db.Text
+  keywords             String[]
+  specialty            String
+  articleType          ArticleType
+  doi                  String?
+  publishedAt          DateTime    @default(now())
+  views                Int         @default(0)
+  downloads            Int         @default(0)
+  citationCount        Int         @default(0)
+  plainLanguageSummary String?     @db.Text
+  relatedArticleIds    String[]
+  metadata             Json?
+
+  manuscript Manuscript @relation(fields: [manuscriptId], references: [id])
+}
+
+// ============================================================
+// AUDIT LOG
+// ============================================================
+
+enum ActorType {
+  HUMAN
+  AI
+}
+
+model AuditLog {
+  id           String    @id @default(cuid())
+  manuscriptId String?
+  action       String
+  actorId      String?
+  actorType    ActorType
+  inputHash    String?
+  output       Json?
+  modelVersion String?
+  timestamp    DateTime  @default(now())
+
+  manuscript Manuscript? @relation(fields: [manuscriptId], references: [id], onDelete: SetNull)
+  actor      User?       @relation(fields: [actorId], references: [id], onDelete: SetNull)
+}
+
+// ============================================================
+// EDITORIAL BOARD (for public display)
+// ============================================================
+
+model EditorialBoardMember {
+  id           String  @id @default(cuid())
+  userId       String  @unique
+  role         String
+  specialty    String
+  displayOrder Int     @default(0)
+  isActive     Boolean @default(true)
+
+  user User @relation(fields: [userId], references: [id])
+}
